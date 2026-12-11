@@ -13,6 +13,7 @@
 package orthomclight_module;
 use strict;
 use Storable;
+use POSIX ();
 require Exporter;
 
 our $VERSION = 1.4;
@@ -29,6 +30,10 @@ our @EXPORT = qw(
                   constructSE_for_bpofile
                   retrieve_from_file
                   getline_from_bpofile
+                  getblock_from_bpofile
+                  getblock_raw_from_bpofile
+                  parse_bpo_line
+                  collect_best_hits_per_taxon
                   blast_parse
                   blastqueryab
                   read_ggfile
@@ -186,6 +191,12 @@ sub constructDirectory {
 sub write_log {
 	my $comment = $_[0];
 	print LOG $comment;
+	# With the environment variable ORTHOMCL_LOG_TIMESTAMPS set, each line on STDERR starts with the time
+	# (the log file stays as it is); off by default, since callers may read the STDERR lines as they are
+	if ($ENV{ORTHOMCL_LOG_TIMESTAMPS}) {
+		my $time = POSIX::strftime("%Y-%m-%d %H:%M:%S",localtime);
+		$comment =~ s/^(?=.)/$time\t/mg;
+	}
 	print STDERR $comment;
 }
 sub write_bbh {
@@ -717,7 +728,23 @@ sub retrieve_from_file {
 sub getline_from_bpofile {
 	my $lineid         = $_[0];
 	seek (BPOFILE,$address_ref->[$lineid-1],0);
-	my $line=<BPOFILE>; 
+	my $line=<BPOFILE>;
+	return parse_bpo_line($line);
+} ## getline_from_bpofile
+
+
+
+
+# This subroutine splits one line of the bpo file into its fields, with the
+# p-value split into mantissa and exponent. It is the parsing used by
+# getline_from_bpofile, getblock_from_bpofile and collect_best_hits_per_taxon.
+# One Argument:
+# 1. String Variable: line of bpo file
+# Returns: similarity id, query id, query length, subject id, subject length,
+#    p-value mantissa, p-value exponent, percent identity, HSP list
+# Added: 2026 (OrthoMCLight)
+sub parse_bpo_line {
+	my $line           = $_[0];
 	$line=~s/\r|\n//g;
 	chop $line;
 	my @bpout=split (";",$line);
@@ -727,7 +754,99 @@ sub getline_from_bpofile {
 	elsif ($bpout[5]=~/(\S+)e(\-\S+)/) {$pm=$1;$pe=$2;}  #For WU-BLAST their p-value has the pattern \d\.\de\-\d+  OR 0.
 	else {$pm=$bpout[5];$pe=0;}
 	return ($bpout[0],$bpout[1],$bpout[2],$bpout[3],,$bpout[4],$pm,$pe,$bpout[6],$bpout[7]);
-} ## getline_from_bpofile
+} ## parse_bpo_line
+
+
+
+
+# This subroutine retrieves the consecutive lines sStart..sEnd of the bpo file
+# (all the hits of one query) with a single seek and a single read, instead of
+# one seek and one read per line as getline_from_bpofile.
+# Two Arguments:
+# 1. Number Variable: first line_id
+# 2. Number Variable: last line_id
+# Returns: list of references to arrays with the fields of each line, as returned
+#    by getline_from_bpofile
+# Added: 2026 (OrthoMCLight)
+sub getblock_from_bpofile {
+	my ($sStart,$sEnd) = @_;
+	return map { [parse_bpo_line($_)] } split (/(?<=\n)/,getblock_raw_from_bpofile($sStart,$sEnd));
+} ## getblock_from_bpofile
+
+
+
+
+# This subroutine retrieves the consecutive lines sStart..sEnd of the bpo file
+# as they are in the file (one string), with a single seek and a single read.
+# Two Arguments:
+# 1. Number Variable: first line_id
+# 2. Number Variable: last line_id
+# Added: 2026 (OrthoMCLight)
+sub getblock_raw_from_bpofile {
+	my ($sStart,$sEnd) = @_;
+	my $offset = $address_ref->[$sStart-1];
+	my $length = $address_ref->[$sEnd] - $offset;
+	seek (BPOFILE,$offset,0);
+	my $block = '';
+	my $read = read (BPOFILE,$block,$length);
+	dieWithUnexpectedError("can't read lines $sStart-$sEnd of bpo file") unless (defined $read && $read == $length);
+	return $block;
+} ## getblock_raw_from_bpofile
+
+
+
+
+# This subroutine reads the bpo file once, sequentially, and keeps for each query
+# and each other taxon the hits that makeOrtholog takes as best hits: the first hit
+# from that taxon, plus the following hits from that taxon with the same p-value,
+# up to the first hit from that taxon with a different p-value. makeOrtholog then
+# looks them up instead of reading the hits of every query again for every pair of taxa.
+# The hits of a query are stored as one string:
+#    "\n<taxon>\t<sid>,<pm>,<pe>,<pi>,<simid>\t<sid>,...\n<taxon>\t..."
+# One Argument:
+# 1. String Variable: bpo file
+# Returns: reference to a hash query id -> string of best hits
+# Added: 2026 (OrthoMCLight)
+sub collect_best_hits_per_taxon {
+	my $bpo_file = $_[0];
+	write_log("Collecting the best hits of each query in each taxon\n");
+	my %best_hits;
+	my ($current_query, $query_taxon, %first, %closed, %group, @taxon_order);
+	my $flush = sub {
+		return unless (defined $current_query);
+		$best_hits{$current_query} = join ('', map { "\n$_\t".join ("\t",@{$group{$_}}) } @taxon_order) if (@taxon_order);
+	};
+	my %undefined_subjects;
+	open (my $bpo_fh,'<',$bpo_file) or dieWithUnexpectedError("can't open $bpo_file");
+	while (my $line = <$bpo_fh>) {
+		next if ($line=~/^\s*$/);
+		my ($s,$qid,$sid,$pm,$pe,$pi)=(parse_bpo_line($line))[0,1,3,5,6,7];
+		if (!defined $current_query || $qid ne $current_query) {
+			$flush->();
+			dieWithUnexpectedError("hits of query $qid are not consecutive in $bpo_file") if (exists $best_hits{$qid});
+			$current_query = $qid; $query_taxon = $gindex2{$qid};
+			%first = (); %closed = (); %group = (); @taxon_order = ();
+		}
+		my $taxon = $gindex2{$sid};
+		if (!defined $taxon) {$undefined_subjects{$sid}=1; next;}
+		next if (defined $query_taxon && $taxon eq $query_taxon);
+		next if ($closed{$taxon});
+		if (!exists $first{$taxon}) {
+			$first{$taxon} = [$pm,$pe];
+			push (@taxon_order,$taxon);
+			push (@{$group{$taxon}},"$sid,$pm,$pe,$pi,$s");
+		}
+		elsif (($first{$taxon}->[0]==$pm) && ($first{$taxon}->[1]==$pe)) {
+			push (@{$group{$taxon}},"$sid,$pm,$pe,$pi,$s");
+		}
+		else {$closed{$taxon} = 1;}
+	}
+	$flush->();
+	close ($bpo_fh);
+	foreach my $sid (sort keys %undefined_subjects) {write_log("$sid gindex2 not defined\n");}
+	write_log("Best hits collected for ".scalar(keys %best_hits)." queries\n");
+	return \%best_hits;
+} ## collect_best_hits_per_taxon
 
 
 
