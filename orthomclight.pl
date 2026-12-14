@@ -1,7 +1,7 @@
 #!/usr/bin/perl -w
 ## AUTHORS: Li Li, Feng Chen <fengchen@sas.upenn.edu>
 ## EDITED BY: Cecilia Sensalari and Michiel Van Bel
-## OrthoMCLight [2024-04-17] Edited OrthoMCL Version 1.4
+## OrthoMCLight v1.0.0 [2024-04-19], edited from OrthoMCL Version 1.4
 
 ## Copyright (C) 2004~2006 by University of Pennsylvania, Philadelphia, PA USA.
 ## All rights reserved.
