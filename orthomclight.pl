@@ -1,7 +1,7 @@
 #!/usr/bin/perl -w
 ## AUTHORS: Li Li, Feng Chen <fengchen@sas.upenn.edu>
 ## EDITED BY: Cecilia Sensalari and Michiel Van Bel
-## OrthoMCLight v1.0.0 [2024-04-19], edited from OrthoMCL Version 1.4
+## OrthoMCLight v1.1.0 [2026-12-14], edited from OrthoMCL Version 1.4
 
 ## Copyright (C) 2004~2006 by University of Pennsylvania, Philadelphia, PA USA.
 ## All rights reserved.
@@ -127,6 +127,7 @@ else {dieWithUnexpectedError("Mode 1,2,3,4 or 5 needs to be given!");}
 &constructSE_for_bpofile($bpo_file,$bpo_se_file) unless (-e $bpo_se_file);
 &open_bpofile($bpo_file);
 &retrieve_from_file($bpo_idx_file,$bpo_se_file);
+my $best_hits_ref = collect_best_hits_per_taxon($bpo_file);   # best hits of each query in each other taxon, for makeOrtholog
 
 
 foreach my $taxon (@taxa) {
@@ -157,7 +158,8 @@ for(my $i=0;$i<scalar(@taxa)-1;$i++) {
 		foreach my $p (keys %{$connect{$taxa[$j].' '.$taxa[$j]}->[0]}) {
 			push (@{$para{$p}}, @{$p2{$p}}); }
 
-		
+		my %hit_cache;  # query -> its lines of bpo file, read when first needed (see pair_hit)
+
 		foreach my $n (keys %e) {
 			$ortho{$n} = 1;
 			my (@nodes1, @nodes2);
@@ -179,8 +181,9 @@ for(my $i=0;$i<scalar(@taxa)-1;$i++) {
 					next if(exists($w{$nodes1[$k].' '.$nodes2[$l]}));
 					my ($pv1, $pv2);
 
-					if (blastqueryab($nodes1[$k],$nodes2[$l])) {
-						my ($s,$pm,$pe,$pi)=(blastqueryab($nodes1[$k],$nodes2[$l]))[0,3,4,5];
+					my $hit12 = pair_hit($nodes1[$k],$nodes2[$l],\%hit_cache);
+					if ($hit12) {
+						my ($s,$pm,$pe,$pi)=@{$hit12}[0,3,4,5];
 						next if($pm.'e'.$pe > $pv_cutoff || $pi< $pi_cutoff);
 						if($pmatch_cutoff) {
 							next if(&simspan($s) < $pmatch_cutoff);
@@ -188,8 +191,9 @@ for(my $i=0;$i<scalar(@taxa)-1;$i++) {
 						if($pm==0) { $pv1 = $maximum_weight;} else { $pv1 = -log($pm.'e'.$pe)/log(10); }
 					} else {next;}
 
-					if (blastqueryab($nodes2[$l],$nodes1[$k])) {
-						my ($s,$pm,$pe,$pi)=(blastqueryab($nodes2[$l],$nodes1[$k]))[0,3,4,5];
+					my $hit21 = pair_hit($nodes2[$l],$nodes1[$k],\%hit_cache);
+					if ($hit21) {
+						my ($s,$pm,$pe,$pi)=@{$hit21}[0,3,4,5];
 						next if($pm.'e'.$pe > $pv_cutoff || $pi < $pi_cutoff);
 						if($pmatch_cutoff) {
 							next if(&simspan($s) < $pmatch_cutoff);
@@ -314,9 +318,9 @@ sub makeInparalog {
 		if (defined $blastquery{$qid}) {
 			($sStart,$sEnd)=split (";",$blastquery{$qid});
 		} else {next;}
-		my @sorted_simid=pvtie_sort($sStart,$sEnd,$taxon);
-		LINE:foreach (0..$#sorted_simid) {
-			my ($s,$sid,$pm,$pe,$pi)=(&getline_from_bpofile($sorted_simid[$_]))[0,3,5,6,7];
+		my @sorted_hits=pvtie_sort([getblock_from_bpofile($sStart,$sEnd)],$taxon);
+		LINE:foreach (0..$#sorted_hits) {
+			my ($s,$sid,$pm,$pe,$pi)=@{$sorted_hits[$_]}[0,3,5,6,7];
 			if ($sid ne $qid) {
 				last LINE unless ($seqs{$sid});                                  ## better hit not from the same species
 				last LINE if($pm.'e'.$pe > $pv_cutoff || $pi < $pi_cutoff);      ## better hit not meet the cutoff
@@ -340,63 +344,28 @@ sub makeInparalog {
 # look for ortholog which is defined as the reciprocal best
 # hit between two species.
 # Please refer to the OrthoMCL paper for more details.
+# The best hits of each query in each taxon (the first hit from that taxon and the
+# following ones with the same p-value) are collected once for all pairs of taxa by
+# collect_best_hits_per_taxon, and looked up here.
 # Two Arguments:
 # 1. String Variable: Taxon name
 # 2. String Variable: Taxon name
-# Last modified: 10/02/06
+# Last modified: 2026 (OrthoMCLight: best hits looked up instead of read from bpo file)
 sub makeOrtholog {
 	my ($ta,$tb) = @_;
 	my (@seqs,%best,%sim,%pvalue);
-	foreach my $qid (@{$gindex{$ta}}) {
-		my ($sStart,$sEnd);
-		if (defined $blastquery{$qid}) {
-			($sStart,$sEnd)=split (";",$blastquery{$qid});
-		} else {next;}
-		my ($lastpm,$lastpe);
-		my $hit_id=0;
-		LINE:foreach ($sStart..$sEnd) {
-			my ($s,$sid,$pm,$pe,$pi)=(&getline_from_bpofile($_))[0,3,5,6,7];
-			if (defined $gindex2{$sid}) {
-				if ($gindex2{$sid} eq $tb) {
-					$hit_id++;
-					if ($hit_id==1) {
-						push(@{$sim{$qid}},"$sid,$pm,$pe,$pi,$s");
-						$lastpm=$pm;$lastpe=$pe;
-					}
-					else {
-						if (($lastpm==$pm) && ($lastpe==$pe)) {
-							push(@{$sim{$qid}},"$sid,$pm,$pe,$pi,$s");
-						}
-						else {last LINE;}
-					}
-				}
-			} else {write_log("$sid gindex2 not defined; lineid: $_\n");}
-		}
-	}
-	foreach my $qid (@{$gindex{$tb}}) {
-		my ($sStart,$sEnd);
-		if (defined $blastquery{$qid}) {
-			($sStart,$sEnd)=split (";",$blastquery{$qid});
-		} else {next;}
-		my ($lastpm,$lastpe);
-		my $hit_id=0;
-		LINE:foreach ($sStart..$sEnd) {
-			my ($s,$sid,$pm,$pe,$pi)=(&getline_from_bpofile($_))[0,3,5,6,7];
-			if (defined $gindex2{$sid}) {
-				if ($gindex2{$sid} eq $ta) {
-					$hit_id++;
-					if ($hit_id==1) {
-						push(@{$sim{$qid}},"$sid,$pm,$pe,$pi,$s");
-						$lastpm=$pm;$lastpe=$pe;
-					}
-					else {
-						if (($lastpm==$pm) && ($lastpe==$pe)) {
-							push(@{$sim{$qid}},"$sid,$pm,$pe,$pi,$s");
-						}
-						else {last LINE;}
-					}
-				}
-			} else {write_log("$sid gindex2 not defined; lineid: $_\n");}
+	foreach my $taxa_ref ([$ta,$tb],[$tb,$ta]) {
+		my ($query_taxon,$subject_taxon) = @{$taxa_ref};
+		foreach my $qid (@{$gindex{$query_taxon}}) {
+			next unless (defined $blastquery{$qid});
+			my $hits = $best_hits_ref->{$qid};
+			next unless (defined $hits);
+			my $from = index ($hits,"\n$subject_taxon\t");
+			next if ($from < 0);
+			$from += length($subject_taxon) + 2;
+			my $to = index ($hits,"\n",$from);
+			$to = length($hits) if ($to < 0);
+			push(@{$sim{$qid}}, split ("\t",substr ($hits,$from,$to-$from)));
 		}
 	}
 
@@ -485,44 +454,78 @@ sub matrix {
 # to solve the pv_tie problem. It rearranges the pv-tied blast hits
 # so that the hits from a specific taxon are moved higher than hits from
 # other species.
-# Three Arguments:
-# 1. Number Variable: starting line id (or similarity id) of bpo file (blast
-#    parse out file)
-# 2. Number Variable: ending line id (or similarity id) of bpo file (blast
-#    parse out file)
-# 3. String Variable: taxon
-# Last modified: 07/20/04
+# Two Arguments:
+# 1. Reference Variable: reference to the array of the hits of one query, as
+#    returned by getblock_from_bpofile (one array reference per bpo line)
+# 2. String Variable: taxon
+# Returns: the same hits, rearranged
+# Last modified: 2026 (OrthoMCLight: works on the hits already read, instead of
+#    reading every line of bpo file twice)
 sub pvtie_sort {
-	my ($sStart,$sEnd,$taxon)=@_;
-	my (@sorted_simid,@tmp);
-	my ($lastpm,$lastpe)=(getline_from_bpofile($sStart))[5,6];
-	foreach ($sStart..$sEnd) {
-		my ($s,$sid,$pm,$pe,$pi)=(&getline_from_bpofile($_))[0,3,5,6,7];
+	my ($hits_ref,$taxon)=@_;
+	my (@sorted_hits,@tmp);
+	my ($lastpm,$lastpe)=@{$hits_ref->[0]}[5,6];
+	foreach my $hit (@{$hits_ref}) {
+		my ($s,$sid,$pm,$pe,$pi)=@{$hit}[0,3,5,6,7];
 		if (($lastpm==$pm) && ($lastpe==$pe)) {
 			if ($gindex2{$sid} eq $taxon) {
-				push (@sorted_simid,$s);
+				push (@sorted_hits,$hit);
 			}
 			else {
-				push (@tmp,$s);
+				push (@tmp,$hit);
 			}
 		}
 		else {
 			if (scalar(@tmp)>0) {
-				push (@sorted_simid,@tmp);
+				push (@sorted_hits,@tmp);
 				@tmp=();
-			} 
+			}
 			if ($gindex2{$sid} eq $taxon) {
-				push (@sorted_simid,$s);
+				push (@sorted_hits,$hit);
 			}
 			else {
-				push (@tmp,$s);
+				push (@tmp,$hit);
 			}
 		}
 		$lastpm=$pm;$lastpe=$pe;
 	}
-	if (scalar(@tmp)>0) {push (@sorted_simid,@tmp);}
-	return @sorted_simid;
+	if (scalar(@tmp)>0) {push (@sorted_hits,@tmp);}
+	return @sorted_hits;
 } ## pvtie_sort
+
+
+
+
+# This subroutine replaces blastqueryab in the search for co-orthologs between two
+# taxa: it returns the first hit of query a with subject b, like blastqueryab, but
+# reads the hits of a only once per pair of taxa (in one block, kept as it is in the
+# bpo file), and finds the line of b with a text search instead of parsing every line.
+# Three Arguments:
+# 1. String Variable: query gene id
+# 2. String Variable: subject gene id
+# 3. Reference Variable: reference to the cache hash (query -> its lines of bpo file)
+#    of the current pair of taxa
+# Returns: reference to the array (similarity id, query id, subject id, p-value mantissa,
+#    p-value exponent, percent identity) as returned by blastqueryab, or 0 if there is no hit
+# Added: 2026 (OrthoMCLight)
+sub pair_hit {
+	my ($a,$b,$cache_ref) = @_;
+	if (!exists $cache_ref->{$a}) {
+		$cache_ref->{$a} = (defined $blastquery{$a}) ? getblock_raw_from_bpofile(split (";",$blastquery{$a})) : '';
+	}
+	my $block = $cache_ref->{$a};
+	# ";<b>;" is looked for anywhere in the lines; the line found is parsed, and accepted only if b is its subject
+	my $pos = index ($block,";$b;");
+	while ($pos >= 0) {
+		my $start = rindex ($block,"\n",$pos) + 1;
+		my $end = index ($block,"\n",$pos);
+		$end = length ($block) - 1 if ($end < 0);
+		my @hit = parse_bpo_line(substr ($block,$start,$end-$start+1));
+		return [@hit[0,1,3,5,6,7]] if ($hit[3] eq $b);
+		$pos = index ($block,";$b;",$pos+1);
+	}
+	return 0;
+} ## pair_hit
 
 
 

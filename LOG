@@ -1,3 +1,29 @@
+OrthoMCLight v1.1.0                          December 14, 2026
+    Faster ortholog and co-ortholog search; same results as
+    v1.0.0. The best hits of every query in every other taxon
+    are collected in a single pass over the BPO file, instead of
+    reading the BPO file again for every query of every species
+    pair. In the co-ortholog step, the hits of a query are read
+    once per species pair and searched as text. The in-paralog
+    step reads the hits of a query as one block. On the input of
+    a ksrates reciprocal retention run (38 species, about 1.2
+    million sequences), the run time from the BPO file to the
+    orthogroups went from about 32 h to about 4 h, with a peak
+    memory of 32 GB.
+    New environment variable ORTHOMCL_LOG_TIMESTAMPS: time stamps
+    on the log lines printed to the standard error.
+
+OrthoMCLight v1.0.0                          April 19, 2024
+    First version of OrthoMCLight, edited from OrthoMCL v1.4 by
+    Cecilia Sensalari and Michiel Van Bel for the reciprocal
+    retention analysis of ksrates. blast_parse reads the BLAST
+    table line by line instead of loading it into memory with
+    Bio::SearchIO, which is no longer required. MCL can run
+    multi-threaded (--num_threads). The data and working
+    directories are set by the environment variables
+    ORTHOMCL_DATA_DIR and ORTHOMCL_WORKING_DIR. Files and
+    variables renamed to "orthomclight".
+
 V1.4                                         October 2, 2006
     A bug present in all previous releases is fixed in this
     version. This bug is associated with adding co-orthologs
