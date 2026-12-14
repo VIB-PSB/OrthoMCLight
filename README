@@ -80,10 +80,21 @@ are set.
 To use OrthoMCL on your data, you need to collect protein fasta
 files ".fa" (with each ".fa" file representing one species only, and
 having a simple name, e.g. "Eco.fa") and put them in the directory 
-"data" or reset the following variable:
+given by the environment variable ORTHOMCL_DATA_DIR (see below).
 
---- $ORTHOMCL_DATA_DIR: the data directory to store the fasta files
-    $ORTHOMCL_DATA_DIR = $PATH_TO_ORTHOMCL."/data/"; (DEFAULT)
+Environment variables (OrthoMCLight)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+--- ORTHOMCL_DATA_DIR: the directory of the protein fasta files (mode 1),
+    ending with "/". Replaces the variable $ORTHOMCL_DATA_DIR of
+    OrthoMCL v1.4 (since OrthoMCLight v1.0.0).
+--- ORTHOMCL_WORKING_DIR: the directory in which each run (modes 1-4)
+    creates its own folder, named after the date (e.g. "Dec_14"), ending
+    with "/" (since OrthoMCLight v1.0.0).
+--- ORTHOMCL_LOG_TIMESTAMPS: when set (e.g. to 1), the log lines printed
+    to the standard error start with the date and time, separated by a
+    tab; the log file orthomcl.log is unchanged. Off by default (since
+    OrthoMCLight v1.1.0).
 
 
 3. Running OrthoMCL
@@ -93,6 +104,11 @@ The COMPLETE proteome data for each species should be chosen, theoretically.
 And you should have enough memory (>=800MB) if you have around 100,000
 sequences to cluster, because this stand-alone version tries to read 
 BLAST information into memory.
+
+Memory of OrthoMCLight, on the input of a ksrates reciprocal retention
+run (38 species, about 1.2 million sequences, BPO file of about 22 GB):
+  - v1.0.0 and v1.1.0: less than 40 GB, as reported in the ksrates documentation
+  - OrthoMCL v1.4 needed instead about 100 GB
 
 There are five modes to run OrthoMCL, with each mode having a different
 process. We strongly suggest you to use MODE 4 for very big set, since
